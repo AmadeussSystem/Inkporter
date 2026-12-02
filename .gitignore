@@ -29,3 +29,8 @@ engine/__pycache__/
 *.whl
 install_engine.bat
 install_engine.sh
+
+# -----------------
+# EVALUATION DATA  (not redistributed, evaluation only)
+# -----------------
+data/

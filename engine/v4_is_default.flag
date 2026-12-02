@@ -1,0 +1,4 @@
+v4 set as default by compare_v4.py
+best_v4_variant=v4_raw
+v4_overall_f1=84.94  v3_overall_f1=55.87
+v4_dotgrid=85.43  v3_dotgrid=66.66

@@ -1,0 +1,47 @@
+{
+  "_comment": "Per-paper-type tuning defaults for Inkporter clean_ink. Missing keys fall back to coded values.",
+  "_version": "1.0",
+  "global": {
+    "sensitivity": 50,
+    "cleanup": 50,
+    "paper": "auto",
+    "prob_rescue_threshold": 0.70,
+    "t_lo_base": 0.34,
+    "t_lo_range": 0.24,
+    "t_hi_min": 0.45,
+    "t_hi_above_t_lo": 0.12,
+    "dot_max_base": 0.6,
+    "dot_max_cleanup_gain": 0.8,
+    "dot_max_divisor": 125,
+    "speck_area_base": 1.5,
+    "speck_area_cleanup_gain": 2.5,
+    "speck_area_scale": 400,
+    "lattice_tol_base": 0.12,
+    "lattice_tol_cleanup_gain": 0.10,
+    "lattice_size_mult_base": 2.0,
+    "lattice_size_mult_cleanup_gain": 2.0,
+    "border_thin_band_frac": 0.04,
+    "border_min_span_frac": 0.15,
+    "border_density_thr": 0.35
+  },
+  "plain": {
+    "sensitivity": 50,
+    "cleanup": 30
+  },
+  "lined": {
+    "sensitivity": 50,
+    "cleanup": 40
+  },
+  "dotgrid": {
+    "sensitivity": 50,
+    "cleanup": 60
+  },
+  "grid": {
+    "sensitivity": 50,
+    "cleanup": 55
+  },
+  "math": {
+    "sensitivity": 50,
+    "cleanup": 60
+  }
+}
