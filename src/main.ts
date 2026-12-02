@@ -45,7 +45,7 @@ const DEFAULT_SETTINGS: InkporterSettings = {
 	maxWidth: 0,
 	maxHeight: 0,
 	apiServerUrl: 'http://127.0.0.1:8000',
-	aiExtractionSensitivity: 50,
+	aiExtractionSensitivity: 20, // measured default: F1 84.50% vs 83.96% at 50, +1.98pp precision, see training/v4/runs/v4_main/sensitivity_sweep_results.md
     pythonServerDirectory: '',
     targetHardware: 'auto',
 	cleanupStrength: 50,
