@@ -365,6 +365,7 @@ curl -L -o inkporter_server.py https://raw.githubusercontent.com/AmadeussSystem/
 curl -L -o ink_cleanup.py https://raw.githubusercontent.com/AmadeussSystem/Inkporter/master/engine/ink_cleanup.py
 curl -L -o requirements.txt https://raw.githubusercontent.com/AmadeussSystem/Inkporter/master/engine/requirements.txt
 if not exist inkporter_model_best.pth curl -L -O https://raw.githubusercontent.com/AmadeussSystem/Inkporter/master/engine/inkporter_model_best.pth
+if not exist inkporter_model_v4.pth curl -L -o inkporter_model_v4.pth https://github.com/AmadeussSystem/Inkporter/releases/download/4.0.0/inkporter_model_v4.pth
 if %errorlevel% neq 0 (
     echo [ERROR] Failed to download neural binaries from GitHub.
     pause
@@ -424,6 +425,7 @@ curl -L -o inkporter_server.py https://raw.githubusercontent.com/AmadeussSystem/
 curl -L -o ink_cleanup.py https://raw.githubusercontent.com/AmadeussSystem/Inkporter/master/engine/ink_cleanup.py
 curl -L -o requirements.txt https://raw.githubusercontent.com/AmadeussSystem/Inkporter/master/engine/requirements.txt
 if [ ! -f "inkporter_model_best.pth" ]; then curl -L -O https://raw.githubusercontent.com/AmadeussSystem/Inkporter/master/engine/inkporter_model_best.pth; fi
+if [ ! -f "inkporter_model_v4.pth" ]; then curl -L -o inkporter_model_v4.pth https://github.com/AmadeussSystem/Inkporter/releases/download/4.0.0/inkporter_model_v4.pth; fi
 if [ $? -ne 0 ]; then
     echo "[ERROR] Failed to download neural binaries."
     read -p "Press Enter to close..."
