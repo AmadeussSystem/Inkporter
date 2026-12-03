@@ -7,20 +7,19 @@
  *   engine/inkporter_server.py     – v4 postprocessing (threshold 0.5 + remove_specks)
  *   engine/ink_cleanup.py          – remove_specks() (compact tiny-blob removal)
  *
- * Runtime requirements (desktop only — Node fs is needed for the wasmBinary trick):
- *   - node_modules/onnxruntime-web  (ort.wasm.min.js + ort-wasm-simd-threaded.wasm)
- *   - The model file must be present at MODEL_FILENAME inside the plugin's own dir.
- *     For dev/testing: copy engine/inkporter_model_v4_int8_static_qdq.onnx into the
- *     vault plugin folder manually (or via the build script).
- *     TODO: add a first-run download step analogous to the Python engine's
- *           "Install Python Engine" button, so the .onnx file is fetched from GitHub
- *           Releases on demand rather than shipped inside the plugin bundle.
+ * Runtime requirements (desktop only — Node fs is needed to read the .onnx model file):
+ *   - onnxruntime-web JS, WASM glue, and ort-wasm-simd-threaded.wasm are bundled
+ *     directly into main.js at build time via esbuild (no runtime code download).
+ *   - The model weights file (MODEL_FILENAME) must be present inside the plugin's
+ *     own directory; main.ts downloads it on first use if missing.
  *
  * Mobile: NOT supported by this path. Obsidian on iOS/Android does not expose Node's
- *   `fs` or `path` modules, which are needed to read the .wasm binary with the
- *   wasmBinary trick (Chromium in Electron blocks file:// fetch(), so the standard
- *   wasmPaths approach also fails on desktop). The UI gating in main.ts reflects this.
+ *   `fs` or `path` modules, which are needed to read the .onnx model weights from disk.
+ *   The UI gating in main.ts reflects this.
  */
+
+import * as ort from 'onnxruntime-web/wasm';
+import wasmBinary from 'onnxruntime-web/ort-wasm-simd-threaded.wasm';
 
 // ─── OffscreenCanvas shim for TypeScript < 4.9 ──────────────────────────────
 // OffscreenCanvas is available in Electron's renderer (Chromium 100+) but TS 4.7's
@@ -57,10 +56,8 @@ function sensitivityToThreshold(sensitivity: number): number {
     return 0.65 - s * 0.30;   // 0→0.65, 50→0.50, 100→0.35
 }
 
-// ─── Model / WASM file names ─────────────────────────────────────────────────
+// ─── Model file name ─────────────────────────────────────────────────────────
 const MODEL_FILENAME = "inkporter_model_v4_int8_static_qdq.onnx";
-const ORT_JS         = "ort.wasm.min.js";
-const ORT_WASM       = "ort-wasm-simd-threaded.wasm";
 
 // ─── Module-level singletons (lazy-initialised once per Obsidian session) ────
 let _session: any = null;          // ort.InferenceSession
@@ -68,7 +65,7 @@ let _ort: any     = null;          // the loaded ort module
 let _initError: string | null = null;
 
 /**
- * Lazy-initialise the onnxruntime-web WASM backend and load the inference session.
+ * Lazy-initialise the bundled onnxruntime-web WASM backend and load the inference session.
  * Safe to call multiple times — returns the cached session after first success.
  * Throws on first failure and caches the error message so callers get a clear
  * message rather than a confusing "already initialising" state.
@@ -80,57 +77,14 @@ async function getSession(pluginDir: string): Promise<{ session: any; ort: any }
     const path = require('path') as typeof import('path');
     const fs   = require('fs')   as typeof import('fs');
 
-    // Locate ort-web files. ort.wasm.min.js lives in node_modules inside the plugin's
-    // parent repo during dev, or inside the plugin dir for packaged deployments.
-    // For this dev setup: node_modules is at the repo root, two dirs above pluginDir
-    // (.obsidian/plugins/inkporter → repo root is ../../../../).
-    // We try several candidate locations so the code works both in dev and when
-    // the files are eventually co-located with the plugin.
-    const candidateOrtDirs = [
-        // co-located at plugin root (downloader places files here, production deployment):
-        pluginDir,
-        // co-located in onnxruntime-web/dist subdirectory (dev setup, manual copy):
-        path.join(pluginDir, 'onnxruntime-web', 'dist'),
-        // repo-root node_modules (current dev setup, two dirs above vault plugin dir):
-        path.join(pluginDir, '..', '..', '..', '..', 'node_modules', 'onnxruntime-web', 'dist'),
-    ];
-
-    const ortDistDir = candidateOrtDirs.find(d =>
-        fs.existsSync(path.join(d, ORT_JS)) && fs.existsSync(path.join(d, ORT_WASM))
-    );
-    if (!ortDistDir) {
-        _initError = `onnxruntime-web dist not found. Looked in:\n${candidateOrtDirs.join('\n')}`;
-        throw new Error(_initError);
-    }
-
     const modelPath = path.join(pluginDir, MODEL_FILENAME);
     if (!fs.existsSync(modelPath)) {
-        _initError = `Model file not found: ${modelPath}\n` +
-            `Copy engine/inkporter_model_v4_int8_static_qdq.onnx into the plugin folder, ` +
-            `or wait for the first-run downloader (TODO).`;
+        _initError = `Model weights file not found: ${modelPath}`;
         throw new Error(_initError);
     }
 
-    // Clear require cache so wasmBinary / wasmPaths take effect on a fresh module.
-    // Guard: Obsidian's patched renderer `require` does not expose `.cache`,
-    // so this is best-effort (cache clearing is only needed for re-init after
-    // a settings change in the same session; first init never needs it).
-    const reqCache = (require as any).cache;
-    if (reqCache) {
-        Object.keys(reqCache as Record<string, unknown>)
-            .filter(k => k.includes('onnxruntime') || k.includes('ort.wasm') || k.includes('ort-wasm'))
-            .forEach(k => { delete (reqCache as Record<string, unknown>)[k]; });
-    }
-
-    const ort = require(path.join(ortDistDir, ORT_JS));
-
-    // Read .wasm binary via Node fs → bypasses Chromium's fetch() block for file:// URLs.
-    const wasmBuf = fs.readFileSync(path.join(ortDistDir, ORT_WASM));
-    const wasmAB  = wasmBuf.buffer.slice(wasmBuf.byteOffset, wasmBuf.byteOffset + wasmBuf.byteLength) as ArrayBuffer;
-
-    const distUrl = 'file:///' + ortDistDir.replace(/\\/g, '/') + '/';
-    ort.env.wasm.wasmPaths  = distUrl;   // lets the .mjs glue resolve via dynamic import()
-    ort.env.wasm.wasmBinary = wasmAB;    // skips fetch() for the .wasm binary itself
+    // Use the build-time-embedded WASM binary and bundled glue (no runtime fetch/import).
+    ort.env.wasm.wasmBinary = wasmBinary;
     ort.env.wasm.numThreads = 1;         // single-threaded — avoids SharedArrayBuffer/COOP requirement
 
     // Load model bytes

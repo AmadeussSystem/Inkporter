@@ -7,9 +7,9 @@ import { runLocalExtraction } from './onnxEngine';
 // --- Interface Definitions ---
 interface ProcessedImage { buffer: ArrayBuffer; fileName: string; }
 
-// Fixed source for the local engine's model + WASM runtime files. The Inkporter repo
-// itself hosts these (not user-configurable - the source won't change).
-const LOCAL_ENGINE_ASSETS_BASE_URL = 'https://github.com/AmadeussSystem/Inkporter/releases/download/4.0.0/';
+// Fixed source for the local engine's ONNX model weights (pure data; the
+// onnxruntime-web JS/WASM runtime is bundled directly inside main.js).
+const LOCAL_ENGINE_ASSETS_BASE_URL = 'https://github.com/AmadeussSystem/Inkporter/releases/download/4.0.1/';
 
 interface InkporterSettings {
 	outputDirectory: string;
@@ -27,15 +27,7 @@ interface InkporterSettings {
 	engineVersion: string;      // kept for migration only; use localEngineMethod/serverModel
 	localEngineMethod: string;  // 'local' | 'server'
 	serverModel: string;        // 'auto' | 'v4' | 'v3' (only when localEngineMethod=server)
-	// 'local' engine asset download base URL.
-	// The user must create a GitHub Release at AmadeussSystem/Inkporter (tag e.g. v4-local-engine)
-	// and upload these four files as release assets:
-	//   inkporter_model_v4_int8_static_qdq.onnx  (~6.75 MB)
-	//   ort.wasm.min.js                            (~363 KB)
-	//   ort-wasm-simd-threaded.wasm               (~14.16 MB)
-	//   ort-wasm-simd-threaded.mjs                (~24 KB)
-	// then paste the base download URL here, e.g.:
-	//   https://github.com/AmadeussSystem/Inkporter/releases/download/v4-local-engine/
+	// Legacy field kept for back-compat settings load only; download URL is fixed above.
 	localEngineAssetBaseUrl: string;
 }
 
@@ -99,23 +91,12 @@ export default class Inkporter extends Plugin {
 	}
     
 
-	// ------ Local engine asset downloader ---------------------------------------------------------------------------------------------------------------------------
-	// Files that must be present in the plugin directory for the local engine:
-	//   inkporter_model_v4_int8_static_qdq.onnx  --- the quantised inference model
-	//   ort.wasm.min.js                            --- onnxruntime-web JS bundle
-	//   ort-wasm-simd-threaded.wasm               --- WASM binary (loaded via wasmBinary trick)
-	//   ort-wasm-simd-threaded.mjs                --- WASM glue module (loaded via dynamic import)
-	//
-	// The user must host these files at localEngineAssetBaseUrl. Steps:
-	//   1. Create a GitHub Release on AmadeussSystem/Inkporter, tag e.g. v4-local-engine
-	//   2. Upload the four files above as release assets
-	//   3. Paste the base URL in Settings > Inkporter > Local Engine Assets URL
-	//      e.g. https://github.com/AmadeussSystem/Inkporter/releases/download/v4-local-engine/
+	// ------ Local engine model weights downloader -------------------------------------------------------------------------------------------------------------------
+	// Data file that must be present in the plugin directory for the local engine:
+	//   inkporter_model_v4_int8_static_qdq.onnx  --- the quantised inference model (~6.75 MB)
+	// The onnxruntime-web JS/WASM runtime is bundled inside main.js at build time.
 	static LOCAL_ASSETS = [
 		'inkporter_model_v4_int8_static_qdq.onnx',
-		'ort.wasm.min.js',
-		'ort-wasm-simd-threaded.wasm',
-		'ort-wasm-simd-threaded.mjs',
 	];
 
 	public localAssetsStatus(): { present: string[]; missing: string[] } {
@@ -133,7 +114,7 @@ export default class Inkporter extends Plugin {
 		} catch { return { present: [], missing: Inkporter.LOCAL_ASSETS.slice() }; }
 	}
 
-	public async ensureLocalEngineAssets(onProgress?: (msg: string) => void): Promise<void> {
+	public async ensureLocalEngineAssets(onProgress?: (msg: string) => void, force: boolean = false): Promise<void> {
 		if (Platform.isMobile) throw new Error('Local engine requires desktop (Node fs not available on mobile).');
 
 		const baseUrl = LOCAL_ENGINE_ASSETS_BASE_URL;
@@ -143,31 +124,32 @@ export default class Inkporter extends Plugin {
 		const dir = path.join(basePath, this.manifest.dir ?? '.obsidian/plugins/inkporter');
 
 		const { missing } = this.localAssetsStatus();
-		if (missing.length === 0) { onProgress?.('All local engine files already present.'); return; }
+		const targets = force ? Inkporter.LOCAL_ASSETS.slice() : missing;
+		if (targets.length === 0) { onProgress?.('Model weights already present.'); return; }
 
-		onProgress?.(`Inkporter: first-time setup - downloading local engine files (~21 MB, one-time)...`);
+		onProgress?.(`Inkporter: first-time setup - downloading model weights (~7 MB, one-time)...`);
 
-		for (let i = 0; i < missing.length; i++) {
-			const filename = missing[i];
+		for (let i = 0; i < targets.length; i++) {
+			const filename = targets[i];
 			const url = baseUrl + filename;
-			onProgress?.(`[${i + 1}/${missing.length}] ${filename}...`);
+			onProgress?.(`[${i + 1}/${targets.length}] ${filename}...`);
 			try {
 				const resp = await requestUrl({ url, method: 'GET', throw: true });
 				if (resp.status !== 200) throw new Error(`HTTP ${resp.status}`);
 				const dest = path.join(dir, filename);
 				fs.writeFileSync(dest, Buffer.from(resp.arrayBuffer));
 				const kb = Math.round(resp.arrayBuffer.byteLength / 1024);
-				onProgress?.(`[${i + 1}/${missing.length}] ${filename} (done) (${kb} KB)`);
+				onProgress?.(`[${i + 1}/${targets.length}] ${filename} (done) (${kb} KB)`);
 			} catch (e: any) {
 				const status = e?.status ?? e?.response?.status;
 				if (status === 404) {
 					throw new Error(
-						`Inkporter: could not download the local engine files yet (the release may not be published). ` +
+						`Inkporter: could not download the model weights yet (the release may not be published). ` +
 						`You can switch to "Python server" in Settings -> Inkporter, or try again later.`
 					);
 				}
 				throw new Error(
-					`Inkporter: could not download the local engine files (network error on ${filename}: ${e?.message ?? e}). ` +
+					`Inkporter: could not download the model weights (network error on ${filename}: ${e?.message ?? e}). ` +
 					`You can switch to "Python server" in Settings -> Inkporter, or try again later.`
 				);
 			}
@@ -604,13 +586,13 @@ read -p "Press Enter to close..."
             // ------ Local ONNX engine path (no Python server required) ------------------------------------
             if (this.settings.localEngineMethod === 'local') {
                 if (Platform.isMobile) {
-                    return reject(new Error('Local engine is not supported on mobile (requires Node fs for WASM loading).'));
+                    return reject(new Error('Local engine is not supported on mobile (requires desktop Node fs to load model weights).'));
                 }
                 // Auto-download on first use: don't make the user hunt for a settings button.
                 const { missing: missingAssets } = this.localAssetsStatus();
                 let setupNotice: Notice | null = null;
                 if (missingAssets.length > 0) {
-                    setupNotice = new Notice('Inkporter: first-time setup - downloading local engine files (~21 MB, one-time)...', 0);
+                    setupNotice = new Notice('Inkporter: first-time setup - downloading model weights (~7 MB, one-time)...', 0);
                     try {
                         await this.ensureLocalEngineAssets((msg) => {
                             setupNotice?.setMessage(msg.startsWith('Inkporter:') ? msg : 'Inkporter: ' + msg);
@@ -1007,21 +989,21 @@ class InkporterSettingsTab extends PluginSettingTab {
 			const statusEl = localSection.createEl('p');
 			statusEl.style.color = allOk ? 'var(--color-green,#4caf50)' : 'var(--color-red,#f44336)';
 			statusEl.setText(allOk
-				? 'All ' + present.length + ' engine files present and ready.'
-				: 'Missing files: ' + missing.join(', '));
+				? `Model weights present and ready (${present.length} file: ${present[0]}).`
+				: 'Missing model weights: ' + missing.join(', '));
 
 			new Setting(localSection)
-				.setName(allOk ? 'Re-download engine files' : 'Download local engine files')
+				.setName(allOk ? 'Re-download model weights' : 'Download model weights')
 				.setDesc(allOk
-					? 'Force re-download even if files are already present.'
-					: 'Files download automatically the first time you extract. Click below to download them now instead.')
+					? 'Force re-download of the ONNX model weights (~7 MB) even if already present.'
+					: 'Model weights (~7 MB) download automatically the first time you extract. Click below to download now instead.')
 				.addButton(b => b
 					.setButtonText(allOk ? 'Re-download' : 'Download')
 					.setCta()
 					.onClick(async () => {
-						const notice = new Notice('Downloading local engine files...', 0);
+						const notice = new Notice('Downloading model weights...', 0);
 						try {
-							await p.ensureLocalEngineAssets((msg) => notice.setMessage(msg));
+							await p.ensureLocalEngineAssets((msg) => notice.setMessage(msg), allOk);
 							notice.hide();
 							new Notice('Local engine ready!', 4000);
 							this.display();
